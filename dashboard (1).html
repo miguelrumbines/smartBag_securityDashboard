@@ -1,0 +1,620 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SMARTBAG — Security Dashboard v2</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/paho-mqtt/1.1.0/paho-mqtt.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.0/chart.umd.min.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Orbitron:wght@400;700;900&family=Rajdhani:wght@300;500;700&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg:          #070b0f;
+      --surface:     #0d1520;
+      --surface2:    #111e2e;
+      --border:      #1a3050;
+      --accent:      #00e5ff;
+      --accent2:     #0091ff;
+      --danger:      #ff2d55;
+      --warn:        #ffb700;
+      --safe:        #00ff88;
+      --amber:       #ff9500;
+      --text:        #c8dff0;
+      --text-dim:    #4a6a88;
+      --glow-safe:   0 0 18px #00ff8866;
+      --glow-danger: 0 0 24px #ff2d5566;
+      --glow-accent: 0 0 16px #00e5ff44;
+      --glow-amber:  0 0 16px #ff950044;
+    }
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: 'Rajdhani', sans-serif; background: var(--bg); color: var(--text); min-height: 100vh; overflow-x: hidden; }
+    body::before {
+      content: ''; position: fixed; inset: 0; z-index: 0;
+      background-image: linear-gradient(rgba(0,229,255,0.025) 1px, transparent 1px), linear-gradient(90deg, rgba(0,229,255,0.025) 1px, transparent 1px);
+      background-size: 40px 40px; animation: gridDrift 20s linear infinite; pointer-events: none;
+    }
+    @keyframes gridDrift { 0%{background-position:0 0} 100%{background-position:40px 40px} }
+    body > * { position: relative; z-index: 1; }
+
+    /* HEADER */
+    header { display:flex; align-items:center; justify-content:space-between; padding:14px 28px; background:linear-gradient(180deg,#0a1525 0%,transparent 100%); border-bottom:1px solid var(--border); }
+    .logo { font-family:'Orbitron',monospace; font-size:1.4rem; font-weight:900; letter-spacing:.3em; color:var(--accent); text-shadow:var(--glow-accent); }
+    .logo span { color:var(--text-dim); font-size:.6em; font-weight:400; display:block; letter-spacing:.5em; margin-top:-4px; }
+    .header-right { display:flex; flex-direction:column; align-items:flex-end; gap:4px; }
+    #connection-status { display:flex; align-items:center; gap:8px; font-family:'Share Tech Mono',monospace; font-size:.75rem; }
+    .dot { width:9px; height:9px; border-radius:50%; background:var(--text-dim); transition:background .3s,box-shadow .3s; }
+    .dot.connected    { background:var(--safe);    box-shadow:var(--glow-safe); animation:pulse 2s infinite; }
+    .dot.connecting   { background:var(--warn);    animation:blink 1s infinite; }
+    .dot.disconnected { background:var(--danger);  box-shadow:var(--glow-danger); }
+    @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.6} }
+    @keyframes blink { 0%,100%{opacity:1} 50%{opacity:.2} }
+    #broker-info { font-family:'Share Tech Mono'; font-size:.62rem; color:var(--text-dim); text-align:right; }
+    #broker-info span { color:var(--accent); }
+
+    /* STATUS BANNER */
+    #status-banner { margin:20px 24px 0; padding:20px 28px; border-radius:6px; border:1px solid var(--border); background:var(--surface); display:flex; align-items:center; gap:20px; transition:border-color .4s,box-shadow .4s; }
+    #status-banner.safe    { border-color:var(--safe);    box-shadow:var(--glow-safe); }
+    #status-banner.alert   { border-color:var(--danger);  box-shadow:var(--glow-danger); animation:alarmPulse .5s infinite; }
+    #status-banner.warn    { border-color:var(--warn);    box-shadow:0 0 18px #ffb70044; }
+    #status-banner.offline { border-color:var(--text-dim); }
+    @keyframes alarmPulse { 0%,100%{box-shadow:0 0 24px #ff2d5566} 50%{box-shadow:0 0 48px #ff2d55cc} }
+    .status-icon { font-size:2.5rem; flex-shrink:0; }
+    .status-info { flex:1; }
+    .status-label { font-family:'Orbitron',monospace; font-size:1.5rem; font-weight:700; letter-spacing:.1em; }
+    .status-label.safe   { color:var(--safe); }
+    .status-label.alert  { color:var(--danger); }
+    .status-label.warn   { color:var(--warn); }
+    .status-label.offline{ color:var(--text-dim); }
+    .status-sub { font-size:.85rem; color:var(--text-dim); font-family:'Share Tech Mono',monospace; margin-top:4px; }
+    #last-event-time { font-family:'Share Tech Mono'; font-size:.75rem; color:var(--text-dim); white-space:nowrap; }
+
+    /* MAIN GRID */
+    .main-grid { display:grid; grid-template-columns:340px 1fr; gap:16px; padding:16px 24px; }
+    @media(max-width:900px){.main-grid{grid-template-columns:1fr;}}
+    .panel { background:var(--surface); border:1px solid var(--border); border-radius:6px; overflow:hidden; }
+    .panel-header { padding:10px 16px; border-bottom:1px solid var(--border); font-family:'Orbitron',monospace; font-size:.65rem; font-weight:700; letter-spacing:.3em; color:var(--accent); display:flex; align-items:center; justify-content:space-between; }
+    .panel-header .badge { font-family:'Share Tech Mono',monospace; color:var(--text-dim); font-size:.65rem; letter-spacing:.1em; }
+    .panel-body { padding:16px; }
+
+    /* TOGGLES */
+    .control-row { display:flex; align-items:center; justify-content:space-between; padding:10px 0; border-bottom:1px solid var(--border); }
+    .control-row:last-of-type { border-bottom:none; }
+    .control-label { font-size:1rem; font-weight:500; }
+    .control-desc  { font-size:.75rem; color:var(--text-dim); margin-top:2px; }
+    .toggle-switch { position:relative; width:52px; height:28px; flex-shrink:0; }
+    .toggle-switch input { opacity:0; width:0; height:0; }
+    .slider { position:absolute; inset:0; cursor:pointer; background:#1a2a3a; border-radius:28px; transition:background .3s; border:1px solid var(--border); }
+    .slider::before { content:''; position:absolute; height:20px; width:20px; left:4px; bottom:3px; background:var(--text-dim); border-radius:50%; transition:transform .3s,background .3s; }
+    input:checked + .slider { background:rgba(0,229,255,.15); border-color:var(--accent); }
+    input:checked + .slider::before { transform:translateX(24px); background:var(--accent); box-shadow:0 0 8px var(--accent); }
+
+    /* ARM BUTTON */
+    .arm-btn { width:100%; padding:12px; border-radius:5px; border:none; cursor:pointer; font-family:'Orbitron',monospace; font-size:.8rem; font-weight:700; letter-spacing:.2em; transition:all .2s; margin-top:14px; }
+    .arm-btn.armed    { background:rgba(255,45,85,.12); border:1px solid var(--danger); color:var(--danger); }
+    .arm-btn.armed:hover { background:rgba(255,45,85,.25); box-shadow:var(--glow-danger); }
+    .arm-btn.disarmed { background:rgba(0,255,136,.1);  border:1px solid var(--safe);   color:var(--safe); }
+    .arm-btn.disarmed:hover { background:rgba(0,255,136,.2); box-shadow:var(--glow-safe); }
+
+    /* SENSOR CARDS */
+    .sensor-grid { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:12px; }
+    .sensor-card { background:var(--surface2); border:1px solid var(--border); border-radius:5px; padding:11px; text-align:center; transition:border-color .3s; }
+    .sensor-card .s-label { font-size:.62rem; letter-spacing:.2em; color:var(--text-dim); font-family:'Share Tech Mono'; }
+    .sensor-card .s-value { font-family:'Orbitron',monospace; font-size:1.3rem; font-weight:700; margin-top:4px; transition:color .3s,text-shadow .3s; }
+    .sensor-card .s-unit  { font-size:.62rem; color:var(--text-dim); margin-top:2px; }
+    .s-value.safe   { color:var(--safe);    text-shadow:var(--glow-safe); }
+    .s-value.danger { color:var(--danger);  text-shadow:var(--glow-danger); }
+    .s-value.accent { color:var(--accent);  text-shadow:var(--glow-accent); }
+    .s-value.warn   { color:var(--warn); }
+    .s-value.amber  { color:var(--amber);   text-shadow:var(--glow-amber); }
+
+    /* AXIS BARS */
+    .accel-bars { display:flex; flex-direction:column; gap:7px; margin-top:10px; }
+    .axis-row { display:flex; align-items:center; gap:10px; }
+    .axis-label { font-family:'Share Tech Mono'; font-size:.7rem; width:14px; color:var(--accent); }
+    .axis-bar-bg { flex:1; height:7px; background:var(--surface2); border-radius:4px; overflow:hidden; }
+    .axis-bar { height:100%; border-radius:4px; transition:width .2s; }
+    .axis-x .axis-bar { background:linear-gradient(90deg,#ff2d55,#ff6b8a); }
+    .axis-y .axis-bar { background:linear-gradient(90deg,#00e5ff,#0091ff); }
+    .axis-z .axis-bar { background:linear-gradient(90deg,#00ff88,#00cc6a); }
+    .axis-num { font-family:'Share Tech Mono'; font-size:.7rem; width:52px; text-align:right; color:var(--text-dim); }
+
+    /* LDR GAUGE */
+    .ldr-section { margin-top:14px; }
+    .ldr-label-row { display:flex; justify-content:space-between; margin-bottom:6px; font-size:.8rem; }
+    .ldr-label-row .ldr-title { font-weight:600; }
+    .ldr-label-row .ldr-val   { font-family:'Share Tech Mono'; color:var(--accent); font-size:.78rem; }
+    .ldr-bar-bg { height:10px; background:var(--surface2); border-radius:5px; overflow:hidden; border:1px solid var(--border); }
+    .ldr-bar { height:100%; border-radius:5px; transition:width .3s,background .3s; background:linear-gradient(90deg,#1a3050,#00e5ff); }
+    .ldr-bar.bright { background:linear-gradient(90deg,#ff9500,#ffcc00); }
+    .ldr-ticks { display:flex; justify-content:space-between; font-size:.58rem; color:var(--text-dim); font-family:'Share Tech Mono'; margin-top:3px; }
+    .ldr-status { text-align:center; margin-top:8px; }
+    .ldr-pill { display:inline-block; padding:3px 14px; border-radius:20px; font-family:'Share Tech Mono'; font-size:.78rem; font-weight:700; letter-spacing:.1em; transition:all .3s; }
+    .ldr-pill.dark   { background:rgba(0,255,136,.1); border:1px solid var(--safe);   color:var(--safe); }
+    .ldr-pill.bright { background:rgba(255,149,0,.15); border:1px solid var(--amber); color:var(--amber); animation:alarmPulse .7s infinite; }
+    .ldr-threshold-row { margin-top:10px; }
+    .ldr-threshold-label { display:flex; justify-content:space-between; font-size:.78rem; margin-bottom:6px; }
+    .ldr-threshold-label span { font-family:'Share Tech Mono'; color:var(--accent); }
+
+    /* SLIDER */
+    .threshold-row { margin-top:12px; }
+    .threshold-label-row { display:flex; justify-content:space-between; margin-bottom:8px; font-size:.8rem; }
+    .threshold-label-row span { font-family:'Share Tech Mono'; color:var(--accent); }
+    input[type=range] { width:100%; -webkit-appearance:none; appearance:none; height:4px; background:var(--border); border-radius:2px; outline:none; }
+    input[type=range]::-webkit-slider-thumb { -webkit-appearance:none; width:16px; height:16px; border-radius:50%; background:var(--accent); cursor:pointer; box-shadow:0 0 8px var(--accent); }
+    .threshold-ticks { display:flex; justify-content:space-between; font-size:.6rem; color:var(--text-dim); font-family:'Share Tech Mono'; margin-top:4px; }
+
+    /* CHART */
+    .chart-panel { grid-column:2; grid-row:1/3; }
+    @media(max-width:900px){.chart-panel{grid-column:1;}}
+    .chart-wrap { height:260px; }
+
+    /* LOG */
+    .log-panel { grid-column:1/-1; max-height:190px; overflow-y:auto; }
+    .log-list { list-style:none; font-family:'Share Tech Mono'; font-size:.72rem; }
+    .log-list li { padding:5px 0; border-bottom:1px solid #0d1a28; display:flex; gap:12px; }
+    .log-time { color:var(--text-dim); flex-shrink:0; }
+    .log-msg { flex:1; }
+    .log-msg.danger { color:var(--danger); }
+    .log-msg.safe   { color:var(--safe); }
+    .log-msg.warn   { color:var(--warn); }
+    .log-msg.amber  { color:var(--amber); }
+    .log-msg.info   { color:var(--accent); }
+
+    ::-webkit-scrollbar { width:4px; }
+    ::-webkit-scrollbar-track { background:transparent; }
+    ::-webkit-scrollbar-thumb { background:var(--border); border-radius:2px; }
+
+    /* Hall pill */
+    .hall-pill { display:inline-block; padding:3px 14px; border-radius:20px; font-family:'Share Tech Mono'; font-size:.78rem; font-weight:700; letter-spacing:.1em; transition:all .3s; }
+    .hall-pill.closed { background:rgba(0,255,136,.1); border:1px solid var(--safe); color:var(--safe); }
+    .hall-pill.opened { background:rgba(255,45,85,.15); border:1px solid var(--danger); color:var(--danger); animation:alarmPulse .6s infinite; }
+
+    #heartbeat-ticker { font-family:'Share Tech Mono'; font-size:.65rem; color:var(--text-dim); }
+    #heartbeat-ticker.beat { color:var(--accent); }
+
+    /* Config modal */
+    .modal-overlay { position:fixed; inset:0; background:rgba(0,0,0,.7); display:none; align-items:center; justify-content:center; z-index:100; }
+    .modal-overlay.show { display:flex; }
+    .modal { background:var(--surface); border:1px solid var(--border); border-radius:8px; padding:28px; width:min(480px,90vw); }
+    .modal h2 { font-family:'Orbitron',monospace; font-size:.9rem; letter-spacing:.2em; color:var(--accent); margin-bottom:18px; }
+    .modal-field { margin-bottom:14px; }
+    .modal-field label { display:block; font-size:.8rem; color:var(--text-dim); margin-bottom:5px; font-family:'Share Tech Mono'; }
+    .modal-field input { width:100%; background:var(--surface2); border:1px solid var(--border); border-radius:4px; padding:8px 10px; color:var(--text); font-family:'Share Tech Mono'; font-size:.85rem; outline:none; }
+    .modal-field input:focus { border-color:var(--accent); }
+    .modal-note { font-size:.72rem; color:var(--text-dim); margin-bottom:18px; line-height:1.5; }
+    .modal-note a { color:var(--accent); }
+    .modal-btns { display:flex; gap:10px; }
+    .btn-connect { flex:1; padding:10px; background:rgba(0,229,255,.12); border:1px solid var(--accent); color:var(--accent); border-radius:4px; cursor:pointer; font-family:'Orbitron',monospace; font-size:.72rem; letter-spacing:.1em; transition:all .2s; }
+    .btn-connect:hover { background:rgba(0,229,255,.25); }
+    .btn-skip { padding:10px 16px; background:transparent; border:1px solid var(--border); color:var(--text-dim); border-radius:4px; cursor:pointer; font-family:'Share Tech Mono'; font-size:.75rem; transition:all .2s; }
+    .btn-skip:hover { border-color:var(--text-dim); color:var(--text); }
+    .config-btn { background:transparent; border:1px solid var(--border); color:var(--text-dim); border-radius:4px; padding:4px 10px; font-family:'Share Tech Mono'; font-size:.65rem; cursor:pointer; transition:all .2s; }
+    .config-btn:hover { border-color:var(--accent); color:var(--accent); }
+  </style>
+</head>
+<body>
+
+<!-- BROKER CONFIG MODAL -->
+<div class="modal-overlay show" id="config-modal">
+  <div class="modal">
+    <h2>HIVEMQ CLOUD — BROKER CONFIG</h2>
+    <p class="modal-note">
+      Enter your HiveMQ Cloud cluster credentials.<br>
+      Get them free at <a href="https://console.hivemq.cloud" target="_blank">console.hivemq.cloud</a> →
+      Create Cluster → Access Management → Add Credentials.
+    </p>
+    <div class="modal-field">
+      <label>CLUSTER HOSTNAME</label>
+      <input id="cfg-host" type="text" placeholder="xxxxxxxxxxxxxxxx.s1.eu.hivemq.cloud" />
+    </div>
+    <div class="modal-field">
+      <label>USERNAME</label>
+      <input id="cfg-user" type="text" placeholder="your-hivemq-username" />
+    </div>
+    <div class="modal-field">
+      <label>PASSWORD</label>
+      <input id="cfg-pass" type="password" placeholder="your-hivemq-password" />
+    </div>
+    <div class="modal-field">
+      <label>DEVICE CLIENT ID (must match ESP32)</label>
+      <input id="cfg-clientid" type="text" value="smartbag_001" />
+    </div>
+    <div class="modal-btns">
+      <button class="btn-connect" onclick="applyConfig()">⚡ CONNECT</button>
+      <button class="btn-skip"    onclick="skipConfig()">Use Public Broker (testing)</button>
+    </div>
+  </div>
+</div>
+
+<!-- HEADER -->
+<header>
+  <div class="logo">SMARTBAG<span>SECURITY DASHBOARD v2</span></div>
+  <div class="header-right">
+    <div id="connection-status">
+      <div class="dot" id="conn-dot"></div>
+      <span id="conn-label">OFFLINE</span>
+      &nbsp;&nbsp;
+      <span id="heartbeat-ticker">♥ --</span>
+      &nbsp;&nbsp;
+      <button class="config-btn" onclick="document.getElementById('config-modal').classList.add('show')">⚙ BROKER</button>
+    </div>
+    <div id="broker-info">Connected to: <span id="broker-display">—</span></div>
+  </div>
+</header>
+
+<!-- STATUS BANNER -->
+<div id="status-banner" class="offline">
+  <div class="status-icon" id="status-icon">🔒</div>
+  <div class="status-info">
+    <div class="status-label offline" id="status-label">CONNECTING…</div>
+    <div class="status-sub" id="status-sub">Waiting for device connection</div>
+  </div>
+  <div id="last-event-time">--:--:--</div>
+</div>
+
+<!-- MAIN GRID -->
+<div class="main-grid">
+
+  <!-- LEFT COL 1: Controls -->
+  <div class="panel" style="grid-row:1">
+    <div class="panel-header">GUARD CONTROLS <span class="badge">MQTT CMD</span></div>
+    <div class="panel-body">
+      <div class="control-row">
+        <div><div class="control-label">🔑 Zipper Guard</div><div class="control-desc">Hall sensor — magnet on zipper</div></div>
+        <label class="toggle-switch"><input type="checkbox" id="toggle-zipper" checked onchange="sendToggle('zipper_guard',this.checked)"><span class="slider"></span></label>
+      </div>
+      <div class="control-row">
+        <div><div class="control-label">🏃 Motion Guard</div><div class="control-desc">MPU6050 — jerk / tilt detection</div></div>
+        <label class="toggle-switch"><input type="checkbox" id="toggle-motion" checked onchange="sendToggle('motion_guard',this.checked)"><span class="slider"></span></label>
+      </div>
+      <div class="control-row">
+        <div><div class="control-label">💡 Light Guard</div><div class="control-desc">LDR — light entering bag</div></div>
+        <label class="toggle-switch"><input type="checkbox" id="toggle-light" checked onchange="sendToggle('light_guard',this.checked)"><span class="slider"></span></label>
+      </div>
+      <div class="control-row">
+        <div><div class="control-label">🔇 Silent Mode</div><div class="control-desc">No buzzer — stealth logging only</div></div>
+        <label class="toggle-switch"><input type="checkbox" id="toggle-silent" onchange="sendToggle('silent_mode',this.checked)"><span class="slider"></span></label>
+      </div>
+
+      <!-- Motion sensitivity -->
+      <div class="threshold-row">
+        <div class="threshold-label-row">
+          <span style="color:var(--text)">Motion Sensitivity</span>
+          <span id="thresh-display">15000</span>
+        </div>
+        <input type="range" id="threshold-slider" min="3000" max="30000" value="15000"
+          oninput="document.getElementById('thresh-display').textContent=this.value"
+          onchange="sendCmd('threshold',this.value)">
+        <div class="threshold-ticks"><span>HAIR</span><span>MEDIUM</span><span>WALK</span><span>LOW</span></div>
+      </div>
+
+      <button class="arm-btn armed" id="arm-btn" onclick="toggleArm()">⚠ DISARM SYSTEM</button>
+    </div>
+  </div>
+
+  <!-- LEFT COL 2: Sensors -->
+  <div class="panel" style="grid-row:2">
+    <div class="panel-header">LIVE SENSORS <span class="badge" id="last-read">--</span></div>
+    <div class="panel-body">
+      <div class="sensor-grid">
+        <div class="sensor-card">
+          <div class="s-label">TILT ANGLE</div>
+          <div class="s-value accent" id="tilt-val">0.0</div>
+          <div class="s-unit">DEGREES</div>
+        </div>
+        <div class="sensor-card">
+          <div class="s-label">ZIPPER</div>
+          <div class="s-value" id="hall-val"><span class="hall-pill closed">CLOSED</span></div>
+          <div class="s-unit">HALL STATUS</div>
+        </div>
+        <div class="sensor-card">
+          <div class="s-label">X ACCEL</div>
+          <div class="s-value accent" id="x-val">0</div>
+          <div class="s-unit">RAW</div>
+        </div>
+        <div class="sensor-card">
+          <div class="s-label">Y ACCEL</div>
+          <div class="s-value accent" id="y-val">0</div>
+          <div class="s-unit">RAW</div>
+        </div>
+      </div>
+
+      <!-- Axis bars -->
+      <div class="accel-bars">
+        <div class="axis-row axis-x"><span class="axis-label">X</span><div class="axis-bar-bg"><div class="axis-bar" id="bar-x" style="width:50%"></div></div><span class="axis-num" id="num-x">0</span></div>
+        <div class="axis-row axis-y"><span class="axis-label">Y</span><div class="axis-bar-bg"><div class="axis-bar" id="bar-y" style="width:50%"></div></div><span class="axis-num" id="num-y">0</span></div>
+        <div class="axis-row axis-z"><span class="axis-label">Z</span><div class="axis-bar-bg"><div class="axis-bar" id="bar-z" style="width:50%"></div></div><span class="axis-num" id="num-z">0</span></div>
+      </div>
+
+      <!-- LDR Section -->
+      <div class="ldr-section">
+        <div class="ldr-label-row">
+          <span class="ldr-title">💡 Light Level (LDR)</span>
+          <span class="ldr-val" id="ldr-raw-display">RAW: 0 / 0%</span>
+        </div>
+        <div class="ldr-bar-bg">
+          <div class="ldr-bar" id="ldr-bar" style="width:0%"></div>
+        </div>
+        <div class="ldr-ticks"><span>DARK</span><span>DIM</span><span>AMBIENT</span><span>BRIGHT</span></div>
+        <div class="ldr-status"><span class="ldr-pill dark" id="ldr-pill">DARK — BAG CLOSED</span></div>
+
+        <!-- LDR Threshold Slider -->
+        <div class="ldr-threshold-row">
+          <div class="ldr-threshold-label">
+            <span style="color:var(--text)">Light Trigger Threshold</span>
+            <span id="ldr-thresh-display">1500</span>
+          </div>
+          <input type="range" id="ldr-threshold-slider" min="100" max="4000" value="1500"
+            oninput="document.getElementById('ldr-thresh-display').textContent=this.value"
+            onchange="sendCmd('ldr_threshold',this.value)">
+          <div class="threshold-ticks"><span>SENSITIVE</span><span>MED</span><span>DULL</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- RIGHT: Chart + Log -->
+  <div class="panel chart-panel">
+    <div class="panel-header">ACCELERATION GRAPH — X / Y / Z <span class="badge">LIVE · 60 SAMPLES</span></div>
+    <div class="panel-body">
+      <div class="chart-wrap"><canvas id="accel-chart"></canvas></div>
+    </div>
+    <div class="panel-header" style="border-top:1px solid var(--border)">
+      EVENT LOG <span class="badge" id="event-count">0 EVENTS</span>
+    </div>
+    <div class="panel-body" style="padding:0 8px 8px; max-height:500px; overflow-y:auto;">
+      <ul class="log-list" id="log-list">
+        <li><span class="log-time">--:--:--</span><span class="log-msg info">Waiting for device...</span></li>
+      </ul>
+    </div>
+  </div>
+
+</div><!-- /main-grid -->
+
+<script>
+// ─── CONFIG ───────────────────────────────────────────────────
+let BROKER    = 'c554e6646341459aa9a136dfe2f5416d.s1.eu.hivemq.cloud';
+let WS_PORT   = 8883;
+let MQTT_USER = 'migol';
+let MQTT_PASS = 'Migol123';
+let CLIENT_ID = 'smartbag_001';
+let USE_TLS   = true;
+// ─────────────────────────────────────────────────────────────
+
+let mqttClient;
+let isArmed    = true;
+let eventCount = 0;
+let topicBase  = '';
+
+// ─── CONFIG MODAL ────────────────────────────────────────────
+function applyConfig() {
+  const host = document.getElementById('cfg-host').value.trim();
+  const user = document.getElementById('cfg-user').value.trim();
+  const pass = document.getElementById('cfg-pass').value.trim();
+  const cid  = document.getElementById('cfg-clientid').value.trim() || 'smartbag_001';
+
+  if (!host || !user || !pass) { alert('Please fill in all fields.'); return; }
+
+  BROKER    = host;
+  WS_PORT   = 8884;   // HiveMQ Cloud WSS port
+  MQTT_USER = user;
+  MQTT_PASS = pass;
+  CLIENT_ID = cid;
+  USE_TLS   = true;
+
+  document.getElementById('broker-display').textContent = host;
+  document.getElementById('config-modal').classList.remove('show');
+  topicBase = CLIENT_ID + '/';
+  connectMQTT();
+}
+
+function skipConfig() {
+  BROKER    = 'c554e6646341459aa9a136dfe2f5416d.s1.eu.hivemq.cloud';
+  WS_PORT   = 8883;
+  MQTT_USER = 'migol';
+  MQTT_PASS = 'Migol123';
+  CLIENT_ID = document.getElementById('cfg-clientid').value.trim() || 'smartbag_001';
+  USE_TLS   = true;
+
+  document.getElementById('broker-display').textContent = 'broker.hivemq.com (public)';
+  document.getElementById('config-modal').classList.remove('show');
+  topicBase = CLIENT_ID + '/';
+  connectMQTT();
+}
+// ─────────────────────────────────────────────────────────────
+
+// ─── CHART ───────────────────────────────────────────────────
+const MAX_PTS = 60;
+const xData = Array(MAX_PTS).fill(0);
+const yData = Array(MAX_PTS).fill(0);
+const zData = Array(MAX_PTS).fill(0);
+
+const chart = new Chart(document.getElementById('accel-chart').getContext('2d'), {
+  type: 'line',
+  data: {
+    labels: Array(MAX_PTS).fill(''),
+    datasets: [
+      { label:'X', data:xData, borderColor:'#ff2d55', backgroundColor:'rgba(255,45,85,.05)', tension:.3, pointRadius:0, borderWidth:1.5 },
+      { label:'Y', data:yData, borderColor:'#00e5ff', backgroundColor:'rgba(0,229,255,.05)',  tension:.3, pointRadius:0, borderWidth:1.5 },
+      { label:'Z', data:zData, borderColor:'#00ff88', backgroundColor:'rgba(0,255,136,.05)',  tension:.3, pointRadius:0, borderWidth:1.5 },
+    ]
+  },
+  options: {
+    animation: false, responsive: true, maintainAspectRatio: false,
+    scales: {
+      x: { display: false },
+      y: { ticks:{ color:'#4a6a88', font:{family:'Share Tech Mono',size:10} }, grid:{ color:'rgba(26,48,80,.5)' } }
+    },
+    plugins: { legend:{ labels:{ color:'#c8dff0', font:{family:'Share Tech Mono',size:11} } } }
+  }
+});
+
+function pushChart(x,y,z) {
+  xData.shift(); xData.push(x);
+  yData.shift(); yData.push(y);
+  zData.shift(); zData.push(z);
+  chart.update('none');
+}
+// ─────────────────────────────────────────────────────────────
+
+// ─── MQTT ─────────────────────────────────────────────────────
+function connectMQTT() {
+  if (mqttClient && mqttClient.isConnected()) mqttClient.disconnect();
+  setConnStatus('connecting', 'CONNECTING…');
+
+  const wsId = 'dash_' + Math.random().toString(36).substr(2,8);
+  mqttClient = new Paho.Client(BROKER, WS_PORT, wsId);
+  mqttClient.onConnectionLost = onConnLost;
+  mqttClient.onMessageArrived = onMessage;
+
+  const opts = {
+    useSSL: USE_TLS,
+    onSuccess: onConnect,
+    onFailure: onConnFail,
+    keepAliveInterval: 30,
+    cleanSession: true,
+  };
+  if (MQTT_USER) { opts.userName = MQTT_USER; opts.password = MQTT_PASS; }
+
+  mqttClient.connect(opts);
+}
+
+function onConnect() {
+  setConnStatus('connected', 'ONLINE');
+  addLog('info', 'Connected to ' + BROKER);
+  mqttClient.subscribe(topicBase + '#');
+}
+function onConnLost(r) {
+  setConnStatus('disconnected', 'OFFLINE');
+  addLog('danger', 'Connection lost: ' + r.errorMessage);
+  setTimeout(connectMQTT, 5000);
+}
+function onConnFail(e) {
+  setConnStatus('disconnected', 'FAILED');
+  addLog('danger', 'Connect failed: ' + e.errorMessage);
+  setTimeout(connectMQTT, 5000);
+}
+
+function onMessage(msg) {
+  const sub = msg.destinationName.replace(topicBase, '');
+  const payload = msg.payloadString;
+
+  if      (sub === 'accel')     { try { const d=JSON.parse(payload); updateAccel(d.x,d.y,d.z,d.tilt); } catch(e){} }
+  else if (sub === 'hall')      { updateHall(payload); }
+  else if (sub === 'ldr')       { try { const d=JSON.parse(payload); updateLDR(d.raw,d.percent,d.dark); } catch(e){} }
+  else if (sub === 'status')    { updateStatus(payload); }
+  else if (sub === 'heartbeat') {
+    const t = document.getElementById('heartbeat-ticker');
+    t.textContent = '♥ ' + new Date().toLocaleTimeString();
+    t.classList.add('beat');
+    setTimeout(()=>t.classList.remove('beat'), 200);
+  }
+}
+
+function sendCmd(subtopic, value) {
+  if (!mqttClient || !mqttClient.isConnected()) { addLog('warn','Not connected — command not sent'); return; }
+  const m = new Paho.Message(String(value));
+  m.destinationName = topicBase + 'cmd/' + subtopic;
+  m.retained = false;
+  mqttClient.send(m);
+  addLog('info', 'CMD → ' + subtopic + ': ' + value);
+}
+function sendToggle(name, val) { sendCmd(name, val ? 'ON' : 'OFF'); }
+// ─────────────────────────────────────────────────────────────
+
+// ─── UI ───────────────────────────────────────────────────────
+function setConnStatus(state, label) {
+  document.getElementById('conn-dot').className   = 'dot ' + state;
+  document.getElementById('conn-label').textContent = label;
+}
+
+const STATUS_MAP = {
+  'SAFE':         { cls:'safe',   ico:'🔒', lbl:'SECURE',         txt:'All sensors normal',             logCls:'safe'   },
+  'THEFT_MOTION': { cls:'alert',  ico:'🚨', lbl:'MOTION ALERT!',  txt:'Sudden movement detected!',      logCls:'danger' },
+  'BAG_OPENED':   { cls:'alert',  ico:'🔓', lbl:'BAG OPENED!',    txt:'Zipper / magnet triggered!',     logCls:'danger' },
+  'LIGHT_ALERT':  { cls:'alert',  ico:'💡', lbl:'LIGHT ALERT!',   txt:'Light detected inside bag!',     logCls:'amber'  },
+  'DISARMED':     { cls:'offline',ico:'😴', lbl:'DISARMED',       txt:'System is off',                  logCls:'warn'   },
+};
+
+function updateStatus(s) {
+  const m = STATUS_MAP[s] || { cls:'offline', ico:'❔', lbl:s, txt:'', logCls:'info' };
+  const banner = document.getElementById('status-banner');
+  banner.className = m.cls;
+  document.getElementById('status-icon').textContent    = m.ico;
+  const lbl = document.getElementById('status-label');
+  lbl.className   = 'status-label ' + m.cls;
+  lbl.textContent = m.lbl;
+  document.getElementById('status-sub').textContent     = m.txt;
+  document.getElementById('last-event-time').textContent= new Date().toLocaleTimeString();
+  if (s !== 'SAFE') {
+    addLog(m.logCls, m.lbl + ' — ' + m.txt);
+    document.getElementById('event-count').textContent = (++eventCount) + ' EVENTS';
+  }
+}
+
+function updateAccel(x, y, z, tilt) {
+  document.getElementById('tilt-val').textContent = tilt.toFixed(1);
+  document.getElementById('tilt-val').className   = 's-value ' + (tilt>45?'danger':tilt>25?'warn':'accent');
+  document.getElementById('x-val').textContent = x;
+  document.getElementById('y-val').textContent = y;
+  document.getElementById('num-x').textContent = x;
+  document.getElementById('num-y').textContent = y;
+  document.getElementById('num-z').textContent = z;
+  const norm = v => Math.min(100, Math.max(0, ((v+16384)/32768)*100));
+  document.getElementById('bar-x').style.width = norm(x)+'%';
+  document.getElementById('bar-y').style.width = norm(y)+'%';
+  document.getElementById('bar-z').style.width = norm(z)+'%';
+  document.getElementById('last-read').textContent = new Date().toLocaleTimeString();
+  pushChart(x,y,z);
+}
+
+function updateHall(state) {
+  const el = document.getElementById('hall-val');
+  el.innerHTML = state === 'OPENED'
+    ? '<span class="hall-pill opened">OPENED</span>'
+    : '<span class="hall-pill closed">CLOSED</span>';
+}
+
+function updateLDR(raw, percent, dark) {
+  document.getElementById('ldr-raw-display').textContent = 'RAW: ' + raw + ' / ' + percent + '%';
+  const bar  = document.getElementById('ldr-bar');
+  bar.style.width = percent + '%';
+  bar.className   = 'ldr-bar' + (!dark ? ' bright' : '');
+  const pill = document.getElementById('ldr-pill');
+  if (!dark) {
+    pill.className   = 'ldr-pill bright';
+    pill.textContent = 'BRIGHT — BAG MAY BE OPEN!';
+  } else {
+    pill.className   = 'ldr-pill dark';
+    pill.textContent = 'DARK — BAG CLOSED';
+  }
+}
+
+function addLog(cls, msg) {
+  const list = document.getElementById('log-list');
+  const li   = document.createElement('li');
+  li.innerHTML = `<span class="log-time">${new Date().toLocaleTimeString()}</span><span class="log-msg ${cls}">${msg}</span>`;
+  list.prepend(li);
+  if (list.children.length > 60) list.removeChild(list.lastChild);
+}
+// ─────────────────────────────────────────────────────────────
+
+// ─── ARM / DISARM ─────────────────────────────────────────────
+function toggleArm() {
+  isArmed = !isArmed;
+  const btn = document.getElementById('arm-btn');
+  if (isArmed) {
+    sendCmd('arm', 'ARM');
+    btn.textContent = '⚠ DISARM SYSTEM';
+    btn.className   = 'arm-btn armed';
+  } else {
+    sendCmd('arm', 'DISARM');
+    btn.textContent = '✅ ARM SYSTEM';
+    btn.className   = 'arm-btn disarmed';
+  }
+}
+// ─────────────────────────────────────────────────────────────
+</script>
+</body>
+</html>
